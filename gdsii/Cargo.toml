@@ -1,0 +1,8 @@
+[package]
+name = "gdsii"
+version = "0.1.0"
+edition = "2021"
+description = "Dependency-free reader for GDSII (Calma stream) chip layout files"
+license = "MIT"
+
+[dependencies]
