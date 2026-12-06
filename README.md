@@ -10,18 +10,18 @@ Understanding error handling in Rust is vital. A program should provide clues to
 
 The main challenge lies in the complexity surrounding seemingly simple tasks, such as reading a file and handling potential errors effectively. Whether errors are created on the heap or the stack adds unnecessary complexity, making it difficult for beginners to grasp. Resolving basic file reading errors can take an entire day or longer, which seems disproportionate.
 
-A beginner-friendly solution involves extending the error struct with baseline implementations for common error scenarios. This would simplify error identification and handling. The '?' operator hides error resolution complexities, benefiting beginners but potentially limiting control for advanced users.
+A practical approach is returning `Box<dyn std::error::Error>`, which unifies different error types behind a single trait object (covered below). The '?' operator is the idiomatic way to propagate errors at every level: it unwraps `Ok` values and returns `Err` early, applying a `From` conversion to the error when needed.
 
 This issue isn't isolated to file operations; it extends to scenarios requiring Rust's generics or interfaces, complicating error propagation and handling further.
 
 
-## Basics or error handling
+## Basics of error handling
 
-The current error propagation has turned out to be an exercise in finding one's way in a labyrinth rather than simply reading a file if okay, parsing the file. The main issue turned out to be the Result return. Since I'm a C/C++ engineer, or something like that, I was baffled by the idea that there is a type that has 2 Enums, and they are returned. In C++ there are templates for that kind of behavior. Now already, the problems begins. In C++, an Enum is a number basically, either assigned by the compiler or given by the user, but in Rust, that is a Struct, a class that is almighty and confusing.
+The current error propagation has turned out to be an exercise in finding one's way in a labyrinth rather than simply reading a file if okay, parsing the file. The main issue turned out to be the Result return. Since I'm a C/C++ engineer, or something like that, I was baffled by the idea that there is a type that has 2 Enums, and they are returned. In C++ there are templates for that kind of behavior. Now already, the problems begin. In C++, an enum is basically a number, either assigned by the compiler or given by the user, but in Rust an enum is a full type whose variants can carry data — like a struct per variant — which is powerful but confusing at first.
 
-Let's dissect the basic problems. The first problem: what happens with the error if there is none? So everything went well (for example, read file). A normal result is returned, but to be complete or exhaustive, if I check a Result return, it has Ok and Err, I need to check both. It took me literally half an hour to find what it returns in the case. It returns a unit struct, or in translation, a struct with no data, that is resolved and understood by the compiler. Just to let you know, the Rust compiler is a weird magic thing that resolves all sorts of issues.
+Let's dissect the basic problems. The first problem: what happens with the error if there is none? So everything went well (for example, read file). A normal result is returned, but to be complete or exhaustive, if I check a Result return, it has Ok and Err, I need to check both. It took me literally half an hour to find what it returns in the case. It returns the unit type `()`, a value that carries no data, which the compiler understands automatically. Just to let you know, the Rust compiler is a weird magic thing that resolves all sorts of issues.
 
-But why does one make a struct out of an Enum? Enum should be simple, easy, a number connected to a label in the code, done. So to sort out the enum that is a struct, and so-called unit struct in cases that one needs all the time, one needs pretty good knowledge of what the compiler will do. Otherwise, it is difficult to figure out what the compiler does automagically and what logic has to be done by the user.
+But why is a Rust enum more than a number? In C++ an enum is just a number connected to a label in the code. In Rust the variants can carry data — including the unit type `()` for variants with no data — and to use them well, one needs to know what the compiler does automatically and what logic has to be written by the user. Otherwise, it is difficult to figure out what the compiler does automagically and what logic has to be done by the user.
 
 Wait, so there is an Ok and an Err, both Enums, but they accept structs and can return them. The following code, from the Rust book, shows how the Result type is envisioned: a Struct with two possible Enums. However, the Enums are generics, these are templates in C++, that will accept various types.
 ```Rust
@@ -68,7 +68,7 @@ error[E0277]: the trait bound `Result<File, std::io::Error>: std::io::Read` is n
      = note: required for `BufReader<Result<File, std::io::Error>>` to implement `std::io::Read`
 ```
 
-The code attempts to return a **```Result<File, std::io::Error>```** from the match expression, which can produce either an error or success. However, the error returned by **serde_yaml::from_reader** is of type **serde_yaml::Error**, not **std::io::Error**. The error message accurately identifies the location and nature of the type mismatch, but its suggested solution is misleading.
+The `match` produces a `Result<File, std::io::Error>`, and that `Result` is then passed to `BufReader::new`, which expects an actual reader. The error message and its help are accurate here: `BufReader<Result<File, io::Error>>` does not implement `Read` because the inner type is a `Result`, not a `File`.
 
 ```rust
 fn read_yaml_file_optimal(filename: &str) -> Result<YamlData, serde_yaml::Error> {
@@ -95,7 +95,7 @@ error[E0277]: `?` couldn't convert the error to `serde_yaml::Error`
              <serde_yaml::Error as From<serde_yaml::libyaml::error::Error>>
              <serde_yaml::Error as From<serde_yaml::libyaml::emitter::Error>>
 ```
-The error message **error[E0277]: ? couldn't convert the error to serde_yaml::Error** occurs because the question mark operator (**?**) in the code is attempting to convert the error type to **serde_yaml::Error**, but the conversion is not possible. Specifically, in the given code, the **fs::read_to_string** function is expected to return a **```Result<YamlData, serde_yaml::Error>```**, but it returns a **```Result<YamlData, std::io::Error>```** instead. The compiler notes that the **```From<std::io::Error>```** trait is not implemented for **serde_yaml::Error**, which prevents the automatic conversion. The help message suggests alternative types that implement the **From<T>** trait, but they do not resolve the immediate issue with the conversion from **std::io::Error** to **serde_yaml::Error**. In this case the compiler is not misleading, and it is easy to deduce that we need asolution for the return value.
+The error message **error[E0277]: ? couldn't convert the error to serde_yaml::Error** occurs because the question mark operator (**?**) in the code is attempting to convert the error type to **serde_yaml::Error**, but the conversion is not possible. Specifically, the function is declared to return `Result<YamlData, serde_yaml::Error>`, but `fs::read_to_string` returns `io::Result<String>`. The `?` operator needs `serde_yaml::Error: From<std::io::Error>` to convert, and that implementation does not exist. The compiler notes that the **```From<std::io::Error>```** trait is not implemented for **serde_yaml::Error**, which prevents the automatic conversion. The help message suggests alternative types that implement the **From<T>** trait, but they do not resolve the immediate issue with the conversion from **std::io::Error** to **serde_yaml::Error**. In this case the compiler is not misleading, and it is easy to deduce that we need a solution for the return value, namely `Box<dyn Error>` introduced below.
 
 Just to dissect types of errors that the program will encounter. The first is the file I/O. For example, if the file does not exist, the drive is not accessible, or the operating system doesn't let us access the directory, or some other problem arises. The other issue can be that the YAML file is parsed by the serde crate (Serde -> short for serialization deserialization) while reading/parsing the YAML file. For example, the format doesn't fit, or there are values that don't comply, or any other problems. The issue is that we have to then propagate the error for the user to see or the system to automatically break off and notify the user.
 
@@ -159,16 +159,16 @@ Trait objects are useful in scenarios where you need to work with different type
 
 Trait objects in Rust present a way to work with different types through a common interface provided by a trait. The **dyn** keyword is used to denote that a type is a trait object, allowing for dynamic dispatch and polymorphic behavior at runtime.
 
-In our example **```Box<dyn Error>```** is a tool for handling errors of unknown size, facilitating effective error management and propagation in Rust applications.
+In our example **```Box<dyn Error>```** is a tool for handling errors of unknown size, facilitating effective error management and propagation in Rust applications. Note that boxing behind `dyn Error` hides the concrete error type, but you can recover it with `downcast_ref` when you need the specific error.
 
 ```Rust
 Result<YamlData, Box<dyn std::error::Error>>
 ```
-The official documentation on this topic can be unclear, leading to confusion. In the following sections, we'll delve into the problems and ideas behind the syntax construction. So you might exactly as me strugle through the information gathering process and understanding things. In the next parts I will try to define the problems and the ideas behind the construction of syntax.
+The official documentation on this topic can be unclear, leading to confusion. In the following sections, we'll delve into the problems and ideas behind the syntax construction. So you might, exactly as I did, struggle through the information gathering process and understanding things. In the next parts I will try to define the problems and the ideas behind the construction of syntax.
 
 ## Fat pointer diagram
 
-![alt text](https://github.com/mbencik/Rust-learning/blob/main/FS_error_system/Images/Rust_pointers_explanation.jpg)
+
 
 ### Explanation of the basic pointer 
 In Rust, both **```Box<dyn Error>```** and **```&mut dyn Error```** are used to handle errors in a similar manner, but they represent different ownership and borrowing semantics.
@@ -212,7 +212,7 @@ Use **```&mut dyn Error```** when you want to borrow the error mutably for inspe
 
 In summary, **```Box<dyn Error>```** is used for owning errors and transferring them across boundaries, while **```&mut dyn Error```** is used for borrowing errors for temporary access or modification. The choice depends on the ownership and borrowing semantics required by your code.
 
-![alt text](https://github.com/mbencik/Rust-learning/blob/main/FS_error_system/Images/Rust_pointers_explanation.jpg)
+
 
 ## Some standard mishaps with the code 
 
@@ -344,8 +344,8 @@ Here is one possible error.
 
 ```rust
 //Missing Ok statement in the end, creates a problem 
-//Either the Ok(yaml_data) has to be set at the end as a return or the let yaml_data shadow hats to be removed
-//If one moves into the game Ok(yaml_data), tthe march operator gets a ; at the end 
+//Either the Ok(yaml_data) has to be set at the end as a return or the `let yaml_data` binding has to be removed
+//If Ok(yaml_data) is used instead, the match expression gets a ; at the end 
 fn read_yaml_file_fail_2(filename: &str) -> Result<YamlData, serde_yaml::Error> {
     let file_res = match File::open(filename) {
         Ok(file) => Ok(file),
@@ -366,10 +366,10 @@ fn read_yaml_file_fail_2(filename: &str) -> Result<YamlData, serde_yaml::Error> 
     //Ok(yaml_data) // TODO learn OK return explanation 
 }
 ```
-This error is a bit more misleading. The result value from the match shadowed variable nonsense and no return
+This error is a bit more misleading. The `match` result is bound to `yaml_data`, but with no final return statement the function still fails to compile.
 
 
-## The ultimate solution for error hadling, and compiler handling  
+## The ultimate solution for error handling and compiler handling  
 ```rust
 let yaml_data: YamlData = serde_yaml::from_reader(reader)?;
 ```
@@ -379,7 +379,7 @@ In the context of the comment, it's emphasized that using ? with from_reader(rea
 
 The phrase "the ultimate solution" implies that using ? operator helps simplify error handling and is considered idiomatic Rust code. However, it's crucial to be aware that the ? operator can only be used in functions that return a Result type.
 
-In the following ocdde the absence of a semicolon after the closing brace of the match block implicitly returns the value from the match expression. It's important to note that the absence of the Ok variant and the lack of a semicolon after the closing brace indicate the end of the function, which might not be immediately apparent, especially for those transitioning from languages like C/C++.
+In the following code the absence of a semicolon after the closing brace of the match block implicitly returns the value from the match expression. It's important to note that the absence of the Ok variant and the lack of a semicolon after the closing brace indicate the end of the function, which might not be immediately apparent, especially for those transitioning from languages like C/C++.
 ```rust
 fn read_yaml_file_fail_3_1(file: File) -> Result<YamlData, serde_yaml::Error> {
     let reader = std::io::BufReader::new(file);
@@ -410,7 +410,12 @@ https://huonw.github.io/blog/2015/01/the-sized-trait/
 https://joshleeb.com/posts/rust-traits-and-trait-objects/
 
 Error handling and propagation  
+https://doc.rust-lang.org/book/ch09-00-error-handling.html
 https://fettblog.eu/rust-enums-wrapping-errors/
+
+Crates used in real-world code instead of hand-rolled `Box<dyn Error>`
+https://docs.rs/anyhow/latest/anyhow/
+https://docs.rs/thiserror/latest/thiserror/
 
 
 Rust error code  
