@@ -16,6 +16,10 @@ use crate::model::{Coord, Geometry, Polygon, Rect};
 use crate::PartitionError;
 
 /// Configuration for the partitioning algorithm.
+///
+/// Requirements satisfied: all fields are plain `Copy` values, so a
+/// `Partitioner` can be shared freely between calls; [`Default`] is
+/// vertical-first with the merge pass enabled.
 #[derive(Debug, Clone, Copy)]
 pub struct Partitioner {
     /// Direction tiebreak for equally short cut lines: `true` = vertical
@@ -28,6 +32,10 @@ pub struct Partitioner {
 impl Partitioner {
     /// Create a partitioner with the given direction preference and the
     /// merge pass enabled.
+    ///
+    /// Requirements satisfied: `vertical_first` only affects tie-breaking
+    /// between equally long cut lines; the result invariants (see
+    /// [`partition`]) hold for either choice.
     pub fn new(vertical_first: bool) -> Self {
         Self {
             vertical_first,
@@ -59,6 +67,7 @@ struct Cut {
 }
 
 impl Cut {
+    /// Length of the cut segment.
     fn len(&self) -> Coord {
         self.span1 - self.span0
     }
@@ -74,9 +83,25 @@ struct Region {
 
 /// Partition the usable region of `geo` into hole-free rectangles.
 ///
-/// Returns an error if the geometry exceeds the in-memory budget
-/// ([`Geometry::MAX_IN_MEMORY`]), is not rectilinear, or has an empty
-/// usable region.
+/// Description: splits the usable area (boundary bounding box inset by
+/// `geo.margin`) with vertical/horizontal guillotine cuts seeded at hole
+/// vertices, shortest line first, until every remaining piece is a
+/// hole-free rectangle.
+///
+/// Requirements / guarantees satisfied by the returned `Vec<Rect>`:
+/// - every rectangle is non-empty and lies inside the usable rect;
+/// - no two rectangles overlap;
+/// - no rectangle intersects any hole (clipped to the usable area);
+/// - the rectangles together cover the whole usable area minus the holes;
+/// - with `merge_pass` enabled, no two result rectangles share a full edge
+///   (locally maximal rectangles).
+///
+/// Errors: [`PartitionError::ExceedsMemoryBudget`] if the geometry model
+/// exceeds [`Geometry::MAX_IN_MEMORY`]; [`PartitionError::NonRectilinear`]
+/// if the boundary is not axis-aligned or a hole is not a rectangle;
+/// [`PartitionError::EmptyUsableRegion`] if the margin leaves no usable
+/// area; [`PartitionError::NoValidCut`] for degenerate layouts where a
+/// region with holes has no interior cut line and is not fully covered.
 pub fn partition(geo: &Geometry, p: &Partitioner) -> Result<Vec<Rect>, PartitionError> {
     let size = geo.approx_bytes();
     if size > Geometry::MAX_IN_MEMORY {
@@ -186,8 +211,14 @@ pub fn partition(geo: &Geometry, p: &Partitioner) -> Result<Vec<Rect>, Partition
     Ok(result)
 }
 
-/// Pick the shortest valid cut line for `region`: shortest span first, then
-/// the preferred direction, then the smallest coordinate (deterministic).
+/// Pick the shortest valid cut line for `region`.
+///
+/// Requirements satisfied:
+/// - the returned line strictly divides `region.rect` (both halves non-empty);
+/// - selection order is `(length, direction rank, coord, orientation)`, i.e.
+///   shortest span first, then the preferred direction, then deterministic
+///   tie-breaks;
+/// - returns `None` iff no hole vertex yields a strictly interior line.
 fn best_cut(region: &Region, p: &Partitioner) -> Option<Cut> {
     let r = region.rect;
     let rank = |o: Orient| -> u8 {
@@ -244,6 +275,11 @@ fn best_cut(region: &Region, p: &Partitioner) -> Option<Cut> {
 
 /// Repeatedly merge two rectangles that share a full edge into one larger
 /// rectangle, until no merge is possible.
+///
+/// Requirements satisfied: preserves the result invariants of [`partition`]
+/// (the merged rectangle is the union of two non-overlapping rectangles, so
+/// coverage, non-overlap and hole-avoidance are unchanged); terminates
+/// because each merge strictly reduces the rectangle count.
 fn merge_pass(rects: &mut Vec<Rect>) {
     let mut merged = true;
     while merged {
@@ -262,6 +298,10 @@ fn merge_pass(rects: &mut Vec<Rect>) {
 }
 
 /// If `a` and `b` share a full edge, return their union rectangle.
+///
+/// Requirements satisfied: returns `Some` only when the union is exactly a
+/// rectangle (full shared edge, equal extent on the other axis); otherwise
+/// `None` — never returns a non-rectangular or overlapping union.
 fn merge_pair(a: Rect, b: Rect) -> Option<Rect> {
     let same_y = a.y0 == b.y0 && a.y1 == b.y1;
     let same_x = a.x0 == b.x0 && a.x1 == b.x1;
@@ -281,6 +321,11 @@ fn merge_pair(a: Rect, b: Rect) -> Option<Rect> {
 }
 
 /// Verify a polygon has only axis-aligned edges.
+///
+/// Requirements satisfied: returns `Ok(())` iff the polygon has at least 3
+/// points and every edge (including the closing edge) is horizontal or
+/// vertical; otherwise `Err(PartitionError::NonRectilinear)` naming the
+/// offending edge.
 fn check_rectilinear(poly: &Polygon) -> Result<(), PartitionError> {
     let n = poly.points.len();
     if n < 3 {

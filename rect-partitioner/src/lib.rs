@@ -1,6 +1,13 @@
 //! Rectilinear partitioner: splits a chip region (outer boundary + holes,
 //! minus a keep-out margin) into maximal hole-free rectangles using only
 //! vertical and horizontal guillotine cuts.
+//!
+//! # Guarantees
+//!
+//! [`partition`] returns rectangles that are non-empty, lie inside the
+//! usable area, are pairwise non-overlapping, avoid all holes, and together
+//! cover the usable area minus the holes. The in-memory geometry model is
+//! bounded by [`Geometry::MAX_IN_MEMORY`] (10 MB).
 
 pub mod model;
 pub mod partition;

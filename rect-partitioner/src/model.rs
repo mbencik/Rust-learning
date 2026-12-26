@@ -13,6 +13,10 @@ pub struct Point {
 }
 
 /// Axis-aligned rectangle, half-open `[x0, x1) x [y0, y1)`.
+///
+/// Invariant: `x0 <= x1` and `y0 <= y1`; `is_empty()` marks the degenerate
+/// case. `split_v`/`split_h` return `Some` only when the cut strictly divides
+/// the rectangle into two non-empty halves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rect {
     pub x0: Coord,
@@ -101,6 +105,11 @@ impl Polygon {
 }
 
 /// The whole chip geometry, shared and read-only after loading.
+///
+/// Requirements satisfied: `approx_bytes()` never exceeds
+/// `MAX_IN_MEMORY` when the value is accepted by
+/// [`crate::partition`]; `usable_rect()` is the boundary bounding box inset
+/// by `margin` on every side.
 #[derive(Debug, Clone)]
 pub struct Geometry {
     /// Outer chip outline.
