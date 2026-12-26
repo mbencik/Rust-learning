@@ -1,0 +1,8 @@
+[package]
+name = "rect-partitioner"
+version = "0.1.0"
+edition = "2021"
+description = "Rectilinear partitioning of a chip region (boundary + holes) into maximal rectangles via vertical/horizontal guillotine cuts"
+license = "MIT"
+
+[dependencies]
